@@ -1,5 +1,5 @@
 name: Actualizare Notion
-
+# Ruleaza singur in fiecare ora (schedule) sau manual din Actions
 on:
   schedule:
     - cron: "17 * * * *"  # in fiecare ora, la minutul 17 (evitam aglomeratia de la ora fixa)
