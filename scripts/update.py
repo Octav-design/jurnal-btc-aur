@@ -271,7 +271,7 @@ def article_text(url):
             res = gnewsdecoder(url, interval=1)
         except Exception:
             res = {}
-        if not res.get("status"):
+        if not (res.get("success") or res.get("status")) or not res.get("decoded_url"):
             return None, url
         url = res["decoded_url"]
     try:
@@ -317,8 +317,9 @@ def summarize(db_ids):
         print("  fara GEMINI_API_KEY; sar peste rezumate")
         return
     budget = SUMMARY_BUDGET
-    for db_id in db_ids:
-        share = max(1, budget // max(1, len(db_ids)))
+    ok = failed = 0
+    for i, db_id in enumerate(db_ids):
+        share = max(1, budget // (len(db_ids) - i))
         todo = notion("POST", f"databases/{db_id}/query", {
             "filter": {"property": "Rezumat", "checkbox": {"equals": False}},
             "sorts": [{"property": "Publicat", "direction": "descending"}],
@@ -337,9 +338,11 @@ def summarize(db_ids):
                     print(f"  limita Gemini atinsa, continui la urmatoarea rulare ({e})")
                     return
                 time.sleep(5)  # planul gratuit permite cateva cereri pe minut
+                ok += 1
                 blocks += [{"object": "block", "type": "bulleted_list_item",
                             "bulleted_list_item": {"rich_text": txt(b)}} for b in bullets]
             else:
+                failed += 1
                 blocks.append({"object": "block", "type": "paragraph", "paragraph": {
                     "rich_text": txt("Articolul nu a putut fi citit automat (site cu abonament sau blocat).")}})
             blocks.append({"object": "block", "type": "paragraph", "paragraph": {"rich_text": [
@@ -347,7 +350,7 @@ def summarize(db_ids):
             notion("PATCH", f"blocks/{p['id']}/children", {"children": blocks})
             notion("PATCH", f"pages/{p['id']}", {"properties": {"Rezumat": {"checkbox": True}}})
             budget -= 1
-        print(f"  rezumate facute pana acum: {SUMMARY_BUDGET - budget}")
+        print(f"  rezumate AI: {ok}, articole care nu s-au putut citi: {failed}")
 
 # ---------------------------------------------------------------- Rezerve aur
 
