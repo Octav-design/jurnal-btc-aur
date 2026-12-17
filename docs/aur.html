@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aur live</title>
+<style>body{margin:0;padding:8px;font-family:system-ui,sans-serif;background:transparent}.tradingview-widget-container{margin-bottom:12px}</style>
+</head><body>
+<div class="tradingview-widget-container" style="height:80px">
+  <div class="tradingview-widget-container__widget"></div>
+  <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-tickers.js" async>
+  {
+  "colorTheme": "light",
+  "isTransparent": true,
+  "locale": "ro",
+  "symbols": [
+    {
+      "proName": "OANDA:XAUUSD",
+      "title": "Aur (USD/oz)"
+    },
+    {
+      "proName": "OANDA:XAGUSD",
+      "title": "Argint"
+    },
+    {
+      "proName": "FX_IDC:XAUEUR",
+      "title": "Aur (EUR/oz)"
+    }
+  ],
+  "showSymbolLogo": true
+}
+  </script>
+</div>
+<div class="tradingview-widget-container" style="height:300px">
+  <div class="tradingview-widget-container__widget"></div>
+  <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-mini-symbol-overview.js" async>
+  {
+  "colorTheme": "light",
+  "isTransparent": true,
+  "locale": "ro",
+  "symbol": "OANDA:XAUUSD",
+  "width": "100%",
+  "height": "100%",
+  "dateRange": "1M",
+  "autosize": true
+}
+  </script>
+</div>
+<p style="font-size:12px;color:#888">Date de la <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a></p>
+</body></html>
