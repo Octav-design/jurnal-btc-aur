@@ -296,7 +296,7 @@ def gemini_bullets(title, text):
         f"Titlu: {title}\n\nText:\n{text[:8000]}"
     )
     global GEMINI_MODEL
-    for attempt in range(2):
+    for attempt in range(5):
         r = requests.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
             headers={"x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json"},
@@ -308,6 +308,11 @@ def gemini_bullets(title, text):
             continue
         if r.status_code == 429:
             raise GeminiLimit(r.text[:200])
+        if r.status_code >= 500:  # Gemini supraincarcat: asteptam si reincercam
+            if attempt == 4:
+                raise GeminiLimit(f"Gemini indisponibil ({r.status_code})")
+            time.sleep(15 * (attempt + 1))
+            continue
         r.raise_for_status()
         break
     parts = r.json()["candidates"][0]["content"]["parts"]
