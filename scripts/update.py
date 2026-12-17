@@ -33,7 +33,9 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-flash-lite-
 NEWS_KEEP_DAYS = 7          # stirile mai vechi se arhiveaza
 MAX_PER_FEED = 8            # cate stiri noi luam din fiecare sursa la o rulare
 TREND_TOP = 40              # cate monede pastram in tabelul de trenduri
-SUMMARY_BUDGET = 30         # cate rezumate AI facem la o rulare (planul gratuit Gemini)
+PENDING = "⏳ Rezumatul cu ideile esențiale apare în cel mult o oră."
+FAIL_TEXT = "Articolul nu a putut fi citit automat"
+SUMMARY_BUDGET = int(os.environ.get("SUMMARY_BUDGET") or 40)         # cate rezumate AI facem la o rulare (planul gratuit Gemini)
 RESERVES_TOP = 40           # cate tari in tabelul de rezerve
 UA = {"User-Agent": "jurnal-btc-aur/1.0 (+github actions)"}
 
@@ -241,6 +243,8 @@ def sync_news(db_id, feeds):
                         "Link": {"url": it["link"]},
                         "Publicat": {"date": {"start": it["when"].isoformat()}},
                     },
+                    "children": [{"object": "block", "type": "paragraph",
+                                  "paragraph": {"rich_text": txt(PENDING)}}],
                 })
                 seen_links.add(it["link"])
                 seen_titles.add(it["title"].lower())
@@ -344,13 +348,36 @@ def summarize(db_ids):
             else:
                 failed += 1
                 blocks.append({"object": "block", "type": "paragraph", "paragraph": {
-                    "rich_text": txt("Articolul nu a putut fi citit automat (site cu abonament sau blocat).")}})
+                    "rich_text": txt(FAIL_TEXT + " (site cu abonament sau blocat).")}})
             blocks.append({"object": "block", "type": "paragraph", "paragraph": {"rich_text": [
                 {"type": "text", "text": {"content": "Citește articolul complet →", "link": {"url": real_url}}}]}})
+            for b in children(p["id"]):  # scoatem mesajul "apare in cel mult o ora"
+                if b["type"] == "paragraph" and PENDING in "".join(
+                        t["plain_text"] for t in b["paragraph"]["rich_text"]):
+                    notion("DELETE", f"blocks/{b['id']}")
             notion("PATCH", f"blocks/{p['id']}/children", {"children": blocks})
             notion("PATCH", f"pages/{p['id']}", {"properties": {"Rezumat": {"checkbox": True}}})
             budget -= 1
         print(f"  rezumate AI: {ok}, articole care nu s-au putut citi: {failed}")
+
+def redo_failed(db_ids):
+    """Reia stirile Google News marcate gresit ca necitibile (linkul nu fusese decodat)."""
+    redone = 0
+    for db_id in db_ids:
+        pages = query_all(db_id, {"filter": {"and": [
+            {"property": "Rezumat", "checkbox": {"equals": True}},
+            {"property": "Link", "url": {"contains": "news.google.com"}}]}})
+        for p in pages:
+            blocks = children(p["id"])
+            texts = " ".join(
+                "".join((t.get("href") or "") + t["plain_text"] for t in b[b["type"]].get("rich_text", []))
+                for b in blocks if b["type"] in ("paragraph", "heading_3", "bulleted_list_item"))
+            if FAIL_TEXT in texts and "Citește articolul" in texts and "news.google.com" in texts:
+                for b in blocks:
+                    notion("DELETE", f"blocks/{b['id']}")
+                notion("PATCH", f"pages/{p['id']}", {"properties": {"Rezumat": {"checkbox": False}}})
+                redone += 1
+    print(f"  stiri repuse la coada pentru rezumat: {redone}")
 
 # ---------------------------------------------------------------- Rezerve aur
 
@@ -506,6 +533,8 @@ def main():
     step("Stiri economice", sync_news, econ_db, ECON_FEEDS)
     step("Stiri crypto", sync_news, btc_db, CRYPTO_FEEDS)
     step("Stiri aur", sync_news, gold_db, GOLD_FEEDS)
+    if os.environ.get("REDO_FAILED") == "1":
+        step("Reluare rezumate esuate", redo_failed, [econ_db, btc_db, gold_db])
     step("Rezumate AI", summarize, [econ_db, btc_db, gold_db])
     step("Rezerve aur", sync_reserves, res_db)
     step("Trenduri crypto", sync_trending, trend_db, hist_db)

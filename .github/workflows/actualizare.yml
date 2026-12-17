@@ -9,6 +9,13 @@ on:
         description: "Reincarca rezervele de aur acum"
         type: boolean
         default: false
+      summary_budget:
+        description: "Cate rezumate AI sa faca la aceasta rulare"
+        default: "40"
+      redo_failed:
+        description: "Reia rezumatele Google News esuate"
+        type: boolean
+        default: false
 
 concurrency:
   group: actualizare-notion
@@ -17,7 +24,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,4 +39,6 @@ jobs:
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           WIDGET_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+          SUMMARY_BUDGET: ${{ inputs.summary_budget || '40' }}
+          REDO_FAILED: ${{ inputs.redo_failed && '1' || '0' }}
           FORCE_RESERVES: ${{ inputs.force_reserves && '1' || '0' }}
