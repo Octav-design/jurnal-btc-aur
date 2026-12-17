@@ -27,10 +27,13 @@ TOKEN = os.environ.get("NOTION_TOKEN", "").strip()
 PARENT = re.sub(r"[^0-9a-f]", "", os.environ.get("NOTION_PARENT_PAGE", "").lower())[-32:]
 WIDGET_URL = os.environ.get("WIDGET_URL", "").rstrip("/")
 CG_KEY = os.environ.get("COINGECKO_API_KEY", "").strip()
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-flash-lite-latest"
 
 NEWS_KEEP_DAYS = 7          # stirile mai vechi se arhiveaza
 MAX_PER_FEED = 8            # cate stiri noi luam din fiecare sursa la o rulare
 TREND_TOP = 40              # cate monede pastram in tabelul de trenduri
+SUMMARY_BUDGET = 30         # cate rezumate AI facem la o rulare (planul gratuit Gemini)
 RESERVES_TOP = 40           # cate tari in tabelul de rezerve
 UA = {"User-Agent": "jurnal-btc-aur/1.0 (+github actions)"}
 
@@ -146,6 +149,11 @@ def ensure_embed(page_id, url):
 def ensure_db(page_id, title, props):
     for b in children(page_id):
         if b["type"] == "child_database" and b["child_database"]["title"] == title:
+            existing = notion("GET", f"databases/{b['id']}")["properties"]
+            missing = {k: v for k, v in props.items() if k not in existing}
+            if missing:  # coloane noi adaugate in versiuni ulterioare ale scriptului
+                notion("PATCH", f"databases/{b['id']}", {"properties": missing})
+                print(f"Coloane adaugate in {title}: {', '.join(missing)}")
             return b["id"]
     db = notion("POST", "databases", {
         "parent": {"type": "page_id", "page_id": page_id},
@@ -163,6 +171,7 @@ NEWS_PROPS = {
     "Sursă": {"rich_text": {}},
     "Link": {"url": {}},
     "Publicat": {"date": {}},
+    "Rezumat": {"checkbox": {}},
 }
 
 # ---------------------------------------------------------------- Stiri
@@ -245,6 +254,100 @@ def sync_news(db_id, feeds):
             notion("PATCH", f"pages/{p['id']}", {"archived": True})
             removed += 1
     print(f"  stiri noi: {added}, arhivate: {removed}")
+
+# ---------------------------------------------------------------- Rezumate AI
+
+
+class GeminiLimit(Exception):
+    pass
+
+
+def article_text(url):
+    """Textul articolului; linkurile Google News sunt decodate spre sursa reala."""
+    import trafilatura
+    if "news.google.com" in url:
+        from googlenewsdecoder import gnewsdecoder
+        try:
+            res = gnewsdecoder(url, interval=1)
+        except Exception:
+            res = {}
+        if not res.get("status"):
+            return None, url
+        url = res["decoded_url"]
+    try:
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"}, timeout=20)
+        if r.status_code >= 400:
+            return None, url
+        text = trafilatura.extract(r.text) or ""
+    except Exception:
+        return None, url
+    return (text if len(text) > 400 else None), url
+
+
+def gemini_bullets(title, text):
+    prompt = (
+        "Rezumă știrea de mai jos în 3-4 idei esențiale, în limba română. "
+        "Fiecare idee pe un rând separat care începe cu \"- \", maximum 25 de cuvinte pe idee, "
+        "fără introducere și fără concluzie. Păstrează cifrele importante.\n\n"
+        f"Titlu: {title}\n\nText:\n{text[:8000]}"
+    )
+    global GEMINI_MODEL
+    for attempt in range(2):
+        r = requests.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
+            headers={"x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json"},
+            json={"contents": [{"parts": [{"text": prompt}]}],
+                  "generationConfig": {"temperature": 0.2, "maxOutputTokens": 400}},
+            timeout=60)
+        if r.status_code == 404 and GEMINI_MODEL != "gemini-2.5-flash-lite":
+            GEMINI_MODEL = "gemini-2.5-flash-lite"
+            continue
+        if r.status_code == 429:
+            raise GeminiLimit(r.text[:200])
+        r.raise_for_status()
+        break
+    parts = r.json()["candidates"][0]["content"]["parts"]
+    out = "".join(p.get("text", "") for p in parts)
+    lines = [re.sub(r"^\s*[-*•\d.)]+\s*", "", l).strip() for l in out.splitlines()]
+    return [l.replace("**", "") for l in lines if len(l) > 3][:5]
+
+
+def summarize(db_ids):
+    if not GEMINI_KEY:
+        print("  fara GEMINI_API_KEY; sar peste rezumate")
+        return
+    budget = SUMMARY_BUDGET
+    for db_id in db_ids:
+        share = max(1, budget // max(1, len(db_ids)))
+        todo = notion("POST", f"databases/{db_id}/query", {
+            "filter": {"property": "Rezumat", "checkbox": {"equals": False}},
+            "sorts": [{"property": "Publicat", "direction": "descending"}],
+            "page_size": share,
+        })["results"]
+        for p in todo:
+            pr = p["properties"]
+            title = "".join(t["plain_text"] for t in pr["Titlu"]["title"])
+            text, real_url = article_text(pr["Link"]["url"] or "")
+            blocks = [{"object": "block", "type": "heading_3",
+                       "heading_3": {"rich_text": txt("Idei esențiale")}}]
+            if text:
+                try:
+                    bullets = gemini_bullets(title, text)
+                except GeminiLimit as e:
+                    print(f"  limita Gemini atinsa, continui la urmatoarea rulare ({e})")
+                    return
+                time.sleep(5)  # planul gratuit permite cateva cereri pe minut
+                blocks += [{"object": "block", "type": "bulleted_list_item",
+                            "bulleted_list_item": {"rich_text": txt(b)}} for b in bullets]
+            else:
+                blocks.append({"object": "block", "type": "paragraph", "paragraph": {
+                    "rich_text": txt("Articolul nu a putut fi citit automat (site cu abonament sau blocat).")}})
+            blocks.append({"object": "block", "type": "paragraph", "paragraph": {"rich_text": [
+                {"type": "text", "text": {"content": "Citește articolul complet →", "link": {"url": real_url}}}]}})
+            notion("PATCH", f"blocks/{p['id']}/children", {"children": blocks})
+            notion("PATCH", f"pages/{p['id']}", {"properties": {"Rezumat": {"checkbox": True}}})
+            budget -= 1
+        print(f"  rezumate facute pana acum: {SUMMARY_BUDGET - budget}")
 
 # ---------------------------------------------------------------- Rezerve aur
 
@@ -400,6 +503,7 @@ def main():
     step("Stiri economice", sync_news, econ_db, ECON_FEEDS)
     step("Stiri crypto", sync_news, btc_db, CRYPTO_FEEDS)
     step("Stiri aur", sync_news, gold_db, GOLD_FEEDS)
+    step("Rezumate AI", summarize, [econ_db, btc_db, gold_db])
     step("Rezerve aur", sync_reserves, res_db)
     step("Trenduri crypto", sync_trending, trend_db, hist_db)
 
