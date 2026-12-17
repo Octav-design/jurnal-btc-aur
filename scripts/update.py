@@ -169,12 +169,20 @@ NEWS_PROPS = {
 
 
 def fetch_feed(url):
-    try:
-        r = requests.get(url, headers=UA, timeout=20)
-        r.raise_for_status()
-    except Exception as e:  # o sursa picata nu opreste restul
-        print(f"  ! nu am putut citi {url}: {e}")
-        return []
+    r = None
+    for attempt in range(3):
+        try:
+            r = requests.get(url, headers=UA, timeout=20)
+            if r.status_code == 429 and attempt < 2:  # Google limiteaza uneori; reincercam
+                time.sleep(10 * (attempt + 1))
+                continue
+            r.raise_for_status()
+            break
+        except Exception as e:  # o sursa picata nu opreste restul
+            if attempt == 2 or r is None or r.status_code != 429:
+                print(f"  ! nu am putut citi {url}: {e}")
+                return []
+    time.sleep(1)  # pauza intre fluxuri
     feed = feedparser.parse(r.content)
     items = []
     for e in feed.entries[:MAX_PER_FEED * 2]:
