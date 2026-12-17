@@ -2,7 +2,7 @@ name: Actualizare Notion
 
 on:
   schedule:
-    - cron: "5 * * * *"   # in fiecare ora, la minutul 5 (ora UTC)
+    - cron: "17 * * * *"  # in fiecare ora, la minutul 17 (evitam aglomeratia de la ora fixa)
   workflow_dispatch:
     inputs:
       force_reserves:
